@@ -1,5 +1,6 @@
 package com.example.backend_clean_ops.service;
 
+import com.example.backend_clean_ops.entity.Shift;
 import com.example.backend_clean_ops.enums.ShiftStatus;
 import com.example.backend_clean_ops.repository.ShiftRepository;
 import org.junit.jupiter.api.Test;

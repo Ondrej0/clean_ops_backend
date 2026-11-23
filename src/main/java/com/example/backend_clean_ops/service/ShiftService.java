@@ -12,6 +12,7 @@ import com.example.backend_clean_ops.entity.ShiftCorrection;
 import com.example.backend_clean_ops.entity.Shift;
 import com.example.backend_clean_ops.entity.User;
 import com.example.backend_clean_ops.entity.EmployeeFlag;
+import com.example.backend_clean_ops.entity.ShiftOffer;
 import com.example.backend_clean_ops.enums.ShiftStatus;
 import com.example.backend_clean_ops.enums.UserRole;
 import com.example.backend_clean_ops.repository.SiteRepository;
@@ -20,6 +21,8 @@ import com.example.backend_clean_ops.repository.TenantRepository;
 import com.example.backend_clean_ops.repository.UserRepository;
 import com.example.backend_clean_ops.repository.EmployeeFlagRepository;
 import com.example.backend_clean_ops.repository.ShiftCorrectionRepository;
+import com.example.backend_clean_ops.repository.ShiftOfferRepository;
+import com.example.backend_clean_ops.dto.responses.GetShiftOffersResponse;
 import com.example.backend_clean_ops.enums.EmployeeFlagType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -40,6 +43,7 @@ public class ShiftService {
     private final Clock clock;
     private final EmployeeFlagRepository employeeFlags;
     private final ShiftCorrectionRepository shiftCorrections;
+    private final ShiftOfferRepository shiftOffers;
 
     @Transactional(readOnly = true)
     public GetShiftsResponse getShifts(UUID tenantId, UUID userId) {
@@ -170,6 +174,78 @@ public class ShiftService {
         shiftRepository.save(shift);
     }
 
+    @Transactional
+    public ShiftDetails offerShift(UUID tenantId, UUID cleanerId, UUID shiftId) {
+        Shift shift = shiftRepository.findForManagerUpdate(shiftId)
+                .filter(value -> value.getTenant().getId().equals(tenantId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!shift.getUser().getId().equals(cleanerId)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        requireOfferable(shift, clock.instant());
+        if (shiftOffers.findForUpdate(tenantId, shiftId).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This shift is already offered for cover.");
+        }
+        User cleaner = cleaner(tenantId, cleanerId);
+        shiftOffers.save(ShiftOffer.builder().tenant(shift.getTenant()).shift(shift).offeredBy(cleaner)
+                .offeredAt(LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE)).build());
+        return details(shift, clock.instant());
+    }
+
+    @Transactional
+    public ShiftDetails withdrawOffer(UUID tenantId, UUID cleanerId, UUID shiftId) {
+        ShiftOffer offer = shiftOffers.findForUpdate(tenantId, shiftId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shift offer not found."));
+        if (!offer.getOfferedBy().getId().equals(cleanerId)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        Shift shift = offer.getShift();
+        if (shift.getStatus() != ShiftStatus.SCHEDULED || shift.getActualStart() != null || shift.getActualEnd() != null
+                || !shift.getScheduledStart().isAfter(LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only an unstarted shift offer can be withdrawn.");
+        }
+        shiftOffers.delete(offer);
+        return details(shift, clock.instant());
+    }
+
+    @Transactional(readOnly = true)
+    public GetShiftOffersResponse getAvailableOffers(UUID tenantId, UUID cleanerId) {
+        cleaner(tenantId, cleanerId);
+        Instant now = clock.instant();
+        LocalDateTime deadline = LocalDateTime.ofInstant(now.plus(Duration.ofHours(1)), ShiftTimingPolicy.ZONE);
+        var offers = shiftOffers.findAvailable(tenantId, cleanerId, deadline).stream()
+                .map(offer -> new GetShiftOffersResponse.OfferDetails(details(offer.getShift(), now),
+                        timing.timestamp(offer.getOfferedAt()), employee(offer.getOfferedBy())))
+                .toList();
+        return new GetShiftOffersResponse(ShiftTimingPolicy.ZONE.getId(), offers);
+    }
+
+    @Transactional
+    public ShiftDetails claimOffer(UUID tenantId, UUID cleanerId, UUID shiftId) {
+        ShiftOffer offer = shiftOffers.findForUpdate(tenantId, shiftId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This shift is no longer available."));
+        User claimant = cleaner(tenantId, cleanerId);
+        if (offer.getOfferedBy().getId().equals(claimant.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You cannot take your own offered shift.");
+        }
+        Shift shift = offer.getShift();
+        requireOfferable(shift, clock.instant());
+        if (shiftRepository.existsOverlappingAssignment(tenantId, claimant.getId(), shift.getId(),
+                shift.getScheduledStart(), shift.getScheduledEnd())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This shift overlaps another shift assigned to you.");
+        }
+        preserveOrigin(shift);
+        shift.setUser(claimant);
+        shift.setManualOverride(true);
+        shiftOffers.delete(offer);
+        return details(shiftRepository.save(shift), clock.instant());
+    }
+
+    private void requireOfferable(Shift shift, Instant now) {
+        LocalDateTime deadline = LocalDateTime.ofInstant(now.plus(Duration.ofHours(1)), ShiftTimingPolicy.ZONE);
+        if (shift.getStatus() != ShiftStatus.SCHEDULED || shift.getActualStart() != null || shift.getActualEnd() != null
+                || shift.getRemovedAt() != null || !shift.getScheduledStart().isAfter(deadline)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only an unstarted scheduled shift more than one hour away can be offered or claimed.");
+        }
+    }
+
     private User cleaner(UUID tenantId, UUID userId) {
         return userRepository.findById(userId)
                 .filter(user -> user.getTenant().getId().equals(tenantId))
@@ -237,7 +313,10 @@ public class ShiftService {
                         EmployeeFlagType.ATTENDANCE_EXCEPTION, source.stream().map(Shift::getId).toList())
                 .stream().collect(java.util.stream.Collectors.toMap(EmployeeFlag::getFirstShiftId, flag -> flag,
                         (first, ignored) -> first));
-        var shifts = source.stream().map(shift -> details(shift, now, exceptionByShift.get(shift.getId()))).toList();
+        var offers = source.isEmpty() ? java.util.Map.<UUID, ShiftOffer>of() : shiftOffers.findByShiftIdIn(
+                source.stream().map(Shift::getId).toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(offer -> offer.getShift().getId(), offer -> offer));
+        var shifts = source.stream().map(shift -> details(shift, now, exceptionByShift.get(shift.getId()), offers.get(shift.getId()))).toList();
         return new GetShiftsResponse(ShiftTimingPolicy.ZONE.getId(), from, to, shifts);
     }
 
@@ -246,22 +325,31 @@ public class ShiftService {
         java.util.List<Shift> find(LocalDateTime from, LocalDateTime until);
     }
 
-    private ShiftDetails details(Shift shift, Instant now) { return details(shift, now, null); }
+    private ShiftDetails details(Shift shift, Instant now) { return details(shift, now, null, null); }
 
     private ShiftDetails details(Shift shift, Instant now, EmployeeFlag attendanceException) {
+        return details(shift, now, attendanceException, null);
+    }
+
+    private ShiftDetails details(Shift shift, Instant now, EmployeeFlag attendanceException, ShiftOffer offer) {
         String origin = shift.getSchedule() == null ? "ONE_OFF"
                 : shift.isManualOverride() ? "ONE_OFF_OVERRIDE" : "SCHEDULED_OCCURRENCE";
         LocalDateTime localNow = LocalDateTime.ofInstant(now, ShiftTimingPolicy.ZONE);
         boolean managerEditable = shift.getStatus() == ShiftStatus.SCHEDULED && shift.getActualStart() == null
                 && shift.getActualEnd() == null && shift.getRemovedAt() == null;
         return new ShiftDetails(shift.getId(), new SiteDetails(shift.getSite().getId(), shift.getSite().getName()),
-                new EmployeeDetails(shift.getUser().getId(), shift.getUser().getFirstName(), shift.getUser().getLastName()),
+                employee(shift.getUser()),
                 shift.getSchedule() == null ? null : shift.getSchedule().getName(),
                 timing.timestamp(shift.getScheduledStart()), timing.timestamp(shift.getScheduledEnd()),
                 timing.timestamp(shift.getActualStart()), timing.timestamp(shift.getActualEnd()), shift.getStatus(),
                 timing.clockInOpensAt(shift), timing.clockInDeadline(shift), timing.clockOutDeadline(shift),
                 timing.canClockIn(shift, now), timing.canClockOut(shift, now), timing.requiresManagerCorrection(shift, now),
                 origin, managerEditable, attendanceException == null ? null
-                        : new GetShiftsResponse.AttendanceException(attendanceException.getStatus().name(), attendanceException.getMessage()));
+                        : new GetShiftsResponse.AttendanceException(attendanceException.getStatus().name(), attendanceException.getMessage()),
+                offer == null ? null : new GetShiftsResponse.ShiftOfferState(timing.timestamp(offer.getOfferedAt()), employee(offer.getOfferedBy())));
+    }
+
+    private EmployeeDetails employee(User user) {
+        return new EmployeeDetails(user.getId(), user.getFirstName(), user.getLastName());
     }
 }

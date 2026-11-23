@@ -85,4 +85,16 @@ public class ShiftController {
         access.manager();
         shiftService.removeShift(access.tenant(null), shiftId);
     }
+
+    @PostMapping("/{shiftId}/offer")
+    public GetShiftsResponse.ShiftDetails offerShift(@PathVariable UUID shiftId) {
+        UUID cleanerId = access.cleaner(null);
+        return shiftService.offerShift(access.tenant(null), cleanerId, shiftId);
+    }
+
+    @DeleteMapping("/{shiftId}/offer")
+    public GetShiftsResponse.ShiftDetails withdrawOffer(@PathVariable UUID shiftId) {
+        UUID cleanerId = access.cleaner(null);
+        return shiftService.withdrawOffer(access.tenant(null), cleanerId, shiftId);
+    }
 }

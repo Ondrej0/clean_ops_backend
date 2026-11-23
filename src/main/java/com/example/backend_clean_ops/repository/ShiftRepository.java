@@ -61,4 +61,14 @@ public interface ShiftRepository extends JpaRepository<Shift, UUID> {
     List<Shift> findUnstartedScheduledShiftsEndedBy(@Param("scheduledStatus") ShiftStatus scheduledStatus,
                                                     @Param("now") LocalDateTime now);
 
+    @Query("""
+            select case when count(s) > 0 then true else false end from Shift s
+            where s.tenant.id = :tenantId and s.user.id = :userId and s.id <> :shiftId
+              and s.status <> com.example.backend_clean_ops.enums.ShiftStatus.CANCELLED and s.removedAt is null
+              and s.scheduledStart < :end and s.scheduledEnd > :start
+            """)
+    boolean existsOverlappingAssignment(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId,
+                                       @Param("shiftId") UUID shiftId, @Param("start") LocalDateTime start,
+                                       @Param("end") LocalDateTime end);
+
 }
