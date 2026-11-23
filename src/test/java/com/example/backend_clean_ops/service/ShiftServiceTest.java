@@ -9,11 +9,13 @@ import com.example.backend_clean_ops.enums.ShiftStatus;
 import com.example.backend_clean_ops.enums.UserRole;
 import com.example.backend_clean_ops.dto.request.CreateShiftRequest;
 import com.example.backend_clean_ops.dto.request.UpdateShiftRequest;
+import com.example.backend_clean_ops.dto.request.CorrectShiftRequest;
 import com.example.backend_clean_ops.repository.SiteRepository;
 import com.example.backend_clean_ops.repository.ShiftRepository;
 import com.example.backend_clean_ops.repository.TenantRepository;
 import com.example.backend_clean_ops.repository.UserRepository;
 import com.example.backend_clean_ops.repository.EmployeeFlagRepository;
+import com.example.backend_clean_ops.repository.ShiftCorrectionRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.*;
@@ -27,9 +29,10 @@ class ShiftServiceTest {
     private final TenantRepository tenants = mock(TenantRepository.class);
     private final SiteRepository sites = mock(SiteRepository.class);
     private final EmployeeFlagRepository flags = mock(EmployeeFlagRepository.class);
+    private final ShiftCorrectionRepository corrections = mock(ShiftCorrectionRepository.class);
     // Already November 8 in the UK, although still November 7 in this clock's zone.
     private final ShiftService service = new ShiftService(shifts, users, tenants, sites, new ShiftTimingPolicy(),
-            Clock.fixed(Instant.parse("2026-11-08T00:30:00Z"), ZoneId.of("America/New_York")), flags);
+            Clock.fixed(Instant.parse("2026-11-08T00:30:00Z"), ZoneId.of("America/New_York")), flags, corrections);
     private final UUID tenantId = UUID.randomUUID();
     private final UUID userId = UUID.randomUUID();
 
@@ -190,7 +193,7 @@ class ShiftServiceTest {
         when(shifts.save(shift)).thenReturn(shift);
 
         var result = service.updateShift(tenantId, shiftId, new UpdateShiftRequest(replacementId,
-                LocalDateTime.parse("2026-11-10T10:00"), LocalDateTime.parse("2026-11-10T13:00")));
+                LocalDateTime.parse("2026-11-10T10:00"), LocalDateTime.parse("2026-11-10T13:00"), null));
         assertSame(schedule, shift.getSchedule());
         assertEquals(userId, shift.getSourceUserId());
         assertEquals(LocalDateTime.parse("2026-11-09T09:00"), shift.getSourceScheduledStart());
@@ -216,7 +219,41 @@ class ShiftServiceTest {
         shift.setActualStart(LocalDateTime.parse("2026-11-09T09:01"));
         var error = assertThrows(ResponseStatusException.class,
                 () -> service.updateShift(tenantId, shiftId, new UpdateShiftRequest(userId,
-                        LocalDateTime.parse("2026-11-10T09:00"), LocalDateTime.parse("2026-11-10T12:00"))));
+                        LocalDateTime.parse("2026-11-10T09:00"), LocalDateTime.parse("2026-11-10T12:00"), null)));
         assertEquals(409, error.getStatusCode().value());
+    }
+
+    @Test
+    void historicalCorrectionPreservesAttendanceFactsAndRecordsItsReason() {
+        User original = employee();
+        UUID managerId = UUID.randomUUID();
+        User manager = User.builder().tenant(tenant()).role(UserRole.MANAGER).active(true).build();
+        org.springframework.test.util.ReflectionTestUtils.setField(manager, "id", managerId);
+        User replacement = User.builder().tenant(tenant()).firstName("Sam").lastName("Jones")
+                .role(UserRole.CLEANER).active(true).build();
+        UUID replacementId = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(replacement, "id", replacementId);
+        Shift shift = Shift.builder().tenant(tenant()).site(site()).user(original)
+                .shiftDate(LocalDate.parse("2026-11-07")).scheduledStart(LocalDateTime.parse("2026-11-07T09:00"))
+                .scheduledEnd(LocalDateTime.parse("2026-11-07T12:00")).actualStart(LocalDateTime.parse("2026-11-07T09:05"))
+                .actualEnd(LocalDateTime.parse("2026-11-07T12:00")).status(ShiftStatus.COMPLETED).build();
+        UUID shiftId = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(shift, "id", shiftId);
+        when(shifts.findForManagerUpdate(shiftId)).thenReturn(Optional.of(shift));
+        when(users.findById(replacementId)).thenReturn(Optional.of(replacement));
+        when(users.findById(managerId)).thenReturn(Optional.of(manager));
+        when(shifts.save(shift)).thenReturn(shift);
+
+        service.correctShift(tenantId, managerId, shiftId, new CorrectShiftRequest(replacementId,
+                LocalDateTime.parse("2026-11-07T09:00"), LocalDateTime.parse("2026-11-07T12:45"), "Approved overtime and wrong cleaner."));
+
+        var audit = (com.example.backend_clean_ops.entity.ShiftCorrection) mockingDetails(corrections).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("save")).findFirst().orElseThrow().getArgument(0);
+        assertSame(original, audit.getOriginalUser());
+        assertEquals(LocalDateTime.parse("2026-11-07T09:05"), audit.getOriginalActualStart());
+        assertEquals("Approved overtime and wrong cleaner.", audit.getReason());
+        assertSame(replacement, shift.getUser());
+        assertEquals(LocalDateTime.parse("2026-11-07T12:45"), shift.getActualEnd());
+        assertEquals(ShiftStatus.COMPLETED, shift.getStatus());
     }
 }

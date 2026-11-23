@@ -6,6 +6,9 @@ import com.example.backend_clean_ops.dto.responses.GetShiftsResponse.SiteDetails
 import com.example.backend_clean_ops.dto.responses.GetShiftsResponse.EmployeeDetails;
 import com.example.backend_clean_ops.dto.request.CreateShiftRequest;
 import com.example.backend_clean_ops.dto.request.UpdateShiftRequest;
+import com.example.backend_clean_ops.dto.request.CorrectShiftRequest;
+import com.example.backend_clean_ops.dto.request.ManagerAttendanceRequest;
+import com.example.backend_clean_ops.entity.ShiftCorrection;
 import com.example.backend_clean_ops.entity.Shift;
 import com.example.backend_clean_ops.entity.User;
 import com.example.backend_clean_ops.entity.EmployeeFlag;
@@ -16,6 +19,7 @@ import com.example.backend_clean_ops.repository.ShiftRepository;
 import com.example.backend_clean_ops.repository.TenantRepository;
 import com.example.backend_clean_ops.repository.UserRepository;
 import com.example.backend_clean_ops.repository.EmployeeFlagRepository;
+import com.example.backend_clean_ops.repository.ShiftCorrectionRepository;
 import com.example.backend_clean_ops.enums.EmployeeFlagType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -35,6 +39,7 @@ public class ShiftService {
     private final ShiftTimingPolicy timing;
     private final Clock clock;
     private final EmployeeFlagRepository employeeFlags;
+    private final ShiftCorrectionRepository shiftCorrections;
 
     @Transactional(readOnly = true)
     public GetShiftsResponse getShifts(UUID tenantId, UUID userId) {
@@ -81,7 +86,12 @@ public class ShiftService {
     @Transactional
     public ShiftDetails updateShift(UUID tenantId, UUID shiftId, UpdateShiftRequest request) {
         validateTimes(request.scheduledStart(), request.scheduledEnd());
-        Shift shift = editableShift(tenantId, shiftId);
+        Shift shift = reschedulableShift(tenantId, shiftId);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE);
+        boolean reschedulingLate = !shift.getScheduledStart().isAfter(now);
+        if (reschedulingLate && (request.reason() == null || request.reason().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Give a reason when rescheduling a shift whose start time has passed.");
+        }
         User cleaner = cleaner(tenantId, request.userId());
         preserveOrigin(shift);
         shift.setUser(cleaner);
@@ -89,6 +99,65 @@ public class ShiftService {
         shift.setScheduledStart(request.scheduledStart());
         shift.setScheduledEnd(request.scheduledEnd());
         shift.setManualOverride(true);
+        if (reschedulingLate) appendManagerNote(shift, "Rescheduled: " + request.reason().trim());
+        return details(shiftRepository.save(shift), clock.instant());
+    }
+
+    /** Captures the original facts before a manager corrects a historical worker or worked time. */
+    @Transactional
+    public ShiftDetails correctShift(UUID tenantId, UUID managerId, UUID shiftId, CorrectShiftRequest request) {
+        validateTimes(request.actualStart(), request.actualEnd());
+        Shift shift = shiftRepository.findForManagerUpdate(shiftId)
+                .filter(value -> value.getTenant().getId().equals(tenantId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (shift.getStatus() == ShiftStatus.CANCELLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cancelled shifts cannot be corrected.");
+        }
+        User cleaner = cleaner(tenantId, request.userId());
+        User manager = userRepository.findById(managerId)
+                .filter(user -> user.getTenant().getId().equals(tenantId))
+                .filter(user -> user.getRole() == UserRole.MANAGER)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        preserveOrigin(shift);
+        shiftCorrections.save(ShiftCorrection.builder()
+                .shift(shift).tenant(shift.getTenant()).originalUser(shift.getUser())
+                .originalActualStart(shift.getActualStart()).originalActualEnd(shift.getActualEnd())
+                .correctedUser(cleaner).correctedActualStart(request.actualStart()).correctedActualEnd(request.actualEnd())
+                .reason(request.reason().trim()).correctedBy(manager).build());
+        shift.setUser(cleaner);
+        shift.setActualStart(request.actualStart());
+        shift.setActualEnd(request.actualEnd());
+        shift.setStatus(ShiftStatus.COMPLETED);
+        shift.setManualOverride(true);
+        return details(shiftRepository.save(shift), clock.instant());
+    }
+
+    @Transactional
+    public ShiftDetails managerClockIn(UUID tenantId, UUID managerId, UUID shiftId, ManagerAttendanceRequest request) {
+        Shift shift = reschedulableShift(tenantId, shiftId);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE);
+        if (shift.getScheduledStart().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A manager cannot clock in before the scheduled start.");
+        }
+        shift.setActualStart(now);
+        shift.setStatus(ShiftStatus.IN_PROGRESS);
+        appendManagerNote(shift, "Manager clock-in by " + managerId + ": " + request.reason().trim());
+        return details(shiftRepository.save(shift), clock.instant());
+    }
+
+    @Transactional
+    public ShiftDetails managerClockOut(UUID tenantId, UUID managerId, UUID shiftId, ManagerAttendanceRequest request) {
+        Shift shift = shiftRepository.findForManagerUpdate(shiftId)
+                .filter(value -> value.getTenant().getId().equals(tenantId))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE);
+        if (shift.getStatus() != ShiftStatus.IN_PROGRESS || shift.getActualStart() == null || shift.getActualEnd() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only an in-progress shift can be clocked out by a manager.");
+        }
+        if (!now.isAfter(shift.getActualStart())) now = shift.getActualStart().plusSeconds(1);
+        shift.setActualEnd(now);
+        shift.setStatus(ShiftStatus.COMPLETED);
+        appendManagerNote(shift, "Manager clock-out by " + managerId + ": " + request.reason().trim());
         return details(shiftRepository.save(shift), clock.instant());
     }
 
@@ -110,13 +179,21 @@ public class ShiftService {
     }
 
     private Shift editableShift(UUID tenantId, UUID shiftId) {
+        Shift shift = reschedulableShift(tenantId, shiftId);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE);
+        if (!shift.getScheduledStart().isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only future shifts can be removed.");
+        }
+        return shift;
+    }
+
+    private Shift reschedulableShift(UUID tenantId, UUID shiftId) {
         Shift shift = shiftRepository.findForManagerUpdate(shiftId)
                 .filter(value -> value.getTenant().getId().equals(tenantId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ShiftTimingPolicy.ZONE);
         if (shift.getStatus() != ShiftStatus.SCHEDULED || shift.getActualStart() != null
-                || shift.getActualEnd() != null || !shift.getScheduledStart().isAfter(now)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only future, unstarted scheduled shifts can be changed.");
+                || shift.getActualEnd() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only unstarted scheduled shifts can be rescheduled.");
         }
         return shift;
     }
@@ -134,6 +211,11 @@ public class ShiftService {
             shift.setSourceScheduledStart(shift.getScheduledStart());
             shift.setSourceScheduledEnd(shift.getScheduledEnd());
         }
+    }
+
+    private void appendManagerNote(Shift shift, String note) {
+        shift.setManagerNote((shift.getManagerNote() == null || shift.getManagerNote().isBlank())
+                ? note : shift.getManagerNote() + "\n" + note);
     }
 
     private void validateRange(LocalDate fromDate, LocalDate toDate) {
@@ -171,7 +253,7 @@ public class ShiftService {
                 : shift.isManualOverride() ? "ONE_OFF_OVERRIDE" : "SCHEDULED_OCCURRENCE";
         LocalDateTime localNow = LocalDateTime.ofInstant(now, ShiftTimingPolicy.ZONE);
         boolean managerEditable = shift.getStatus() == ShiftStatus.SCHEDULED && shift.getActualStart() == null
-                && shift.getActualEnd() == null && shift.getRemovedAt() == null && shift.getScheduledStart().isAfter(localNow);
+                && shift.getActualEnd() == null && shift.getRemovedAt() == null;
         return new ShiftDetails(shift.getId(), new SiteDetails(shift.getSite().getId(), shift.getSite().getName()),
                 new EmployeeDetails(shift.getUser().getId(), shift.getUser().getFirstName(), shift.getUser().getLastName()),
                 shift.getSchedule() == null ? null : shift.getSchedule().getName(),

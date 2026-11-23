@@ -19,6 +19,7 @@ public class ResourceAccess {
     private final ScheduleRepository schedules;
     private final ScheduleAssignmentRepository assignments;
     public void manager() { current.require(UserRole.MANAGER); }
+    public UUID currentUserId() { return current.get().getId(); }
     public UUID tenant(UUID supplied) {
         UUID actual = current.get().getTenant().getId();
         if (supplied != null && !actual.equals(supplied)) throw new ResponseStatusException(HttpStatus.FORBIDDEN);

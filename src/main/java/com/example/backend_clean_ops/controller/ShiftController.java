@@ -3,6 +3,8 @@ package com.example.backend_clean_ops.controller;
 import com.example.backend_clean_ops.dto.responses.GetShiftsResponse;
 import com.example.backend_clean_ops.dto.request.CreateShiftRequest;
 import com.example.backend_clean_ops.dto.request.UpdateShiftRequest;
+import com.example.backend_clean_ops.dto.request.CorrectShiftRequest;
+import com.example.backend_clean_ops.dto.request.ManagerAttendanceRequest;
 import com.example.backend_clean_ops.service.ShiftService;
 import com.example.backend_clean_ops.service.ResourceAccess;
 import jakarta.validation.Valid;
@@ -54,6 +56,27 @@ public class ShiftController {
             @Valid @RequestBody UpdateShiftRequest request) {
         access.manager();
         return shiftService.updateShift(access.tenant(null), shiftId, request);
+    }
+
+    @PatchMapping("/{shiftId}/correction")
+    public GetShiftsResponse.ShiftDetails correctShift(@PathVariable UUID shiftId,
+            @Valid @RequestBody CorrectShiftRequest request) {
+        access.manager();
+        return shiftService.correctShift(access.tenant(null), access.currentUserId(), shiftId, request);
+    }
+
+    @PatchMapping("/{shiftId}/manager-clock-in")
+    public GetShiftsResponse.ShiftDetails managerClockIn(@PathVariable UUID shiftId,
+            @Valid @RequestBody ManagerAttendanceRequest request) {
+        access.manager();
+        return shiftService.managerClockIn(access.tenant(null), access.currentUserId(), shiftId, request);
+    }
+
+    @PatchMapping("/{shiftId}/manager-clock-out")
+    public GetShiftsResponse.ShiftDetails managerClockOut(@PathVariable UUID shiftId,
+            @Valid @RequestBody ManagerAttendanceRequest request) {
+        access.manager();
+        return shiftService.managerClockOut(access.tenant(null), access.currentUserId(), shiftId, request);
     }
 
     @DeleteMapping("/{shiftId}")
