@@ -16,13 +16,17 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
 class SiteControllerTest {
@@ -47,7 +51,7 @@ class SiteControllerTest {
     @Test
     @DisplayName("Should delegate site creation to site service and return response")
     void createSite_shouldCallSiteService_andReturnResponse() {
-        CreateSiteRequest request = new CreateSiteRequest(UUID.randomUUID(), "Office", "1 Road", "London", "SW1A 1AA");
+        CreateSiteRequest request = new CreateSiteRequest(UUID.randomUUID(), "Office", "1 Road", "London", "SW1A 1AA", new BigDecimal("24.50"));
         CreateSiteResponse expectedResponse = mock(CreateSiteResponse.class);
 
         when(siteService.createSite(request)).thenReturn(expectedResponse);
@@ -63,7 +67,7 @@ class SiteControllerTest {
     @Test
     @DisplayName("Should propagate exception when site service fails")
     void createSite_whenSiteServiceThrows_shouldPropagateException() {
-        CreateSiteRequest request = new CreateSiteRequest(UUID.randomUUID(), "Office", "1 Road", "London", "SW1A 1AA");
+        CreateSiteRequest request = new CreateSiteRequest(UUID.randomUUID(), "Office", "1 Road", "London", "SW1A 1AA", new BigDecimal("24.50"));
         RuntimeException exception = new RuntimeException("Unable to create site");
 
         when(siteService.createSite(request)).thenThrow(exception);
@@ -133,12 +137,29 @@ class SiteControllerTest {
     @DisplayName("Should delegate a site edit using the identifier from the URL")
     void editSiteById_shouldPassPathSiteIdAndRequestToService() {
         UUID siteId = UUID.randomUUID();
-        EditSiteRequest request = new EditSiteRequest(UUID.randomUUID(), "Office", "1 Road", null, "London", "SW1A 1AA", null, null, null, null);
+        EditSiteRequest request = new EditSiteRequest(UUID.randomUUID(), "Office", "1 Road", null, "London", "SW1A 1AA", null, null, null, new BigDecimal("24.50"));
 
         siteController.editSiteById(siteId, request);
 
         verify(siteService).editSiteById(siteId, request);
         verifyNoMoreInteractions(siteService);
+    }
+
+    @Test
+    void createAndEditRejectMissingOrInvalidRatesBeforeSaving() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(siteController).build();
+        String fields = """
+                {"name":"Office","addressLine1":"1 Road","city":"London","postcode":"SW1A 1AA"
+                """;
+        for (String rate : new String[]{"", ",\"hourlyRate\":null", ",\"hourlyRate\":\"\"",
+                ",\"hourlyRate\":0", ",\"hourlyRate\":-1", ",\"hourlyRate\":1.001", ",\"hourlyRate\":100000000"}) {
+            String body = fields + rate + "}";
+            mvc.perform(post("/api/sites").contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(put("/api/sites/{siteId}", UUID.randomUUID()).contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(siteService);
     }
 
     private static Stream<Arguments> siteFilters() {

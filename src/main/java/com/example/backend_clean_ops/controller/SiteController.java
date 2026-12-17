@@ -26,9 +26,9 @@ public class SiteController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CreateSiteResponse createSite(@RequestBody CreateSiteRequest request) {
+    public CreateSiteResponse createSite(@Valid @RequestBody CreateSiteRequest request) {
         access.manager();
-        request = new CreateSiteRequest(access.tenant(request.tenantId()), request.name(), request.addressLine1(), request.city(), request.postcode());
+        request = new CreateSiteRequest(access.tenant(request.tenantId()), request.name(), request.addressLine1(), request.city(), request.postcode(), request.hourlyRate());
         return siteService.createSite(request);
     }
 

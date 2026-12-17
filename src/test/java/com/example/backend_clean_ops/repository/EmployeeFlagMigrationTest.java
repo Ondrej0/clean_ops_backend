@@ -27,7 +27,7 @@ class EmployeeFlagMigrationTest {
             }
             var migrations = Flyway.configure().dataSource(dataSource).load();
             migrations.migrate();
-            assertThat(migrations.info().current().getVersion().toString()).isEqualTo("11");
+            assertThat(migrations.info().current().getVersion().toString()).isEqualTo("12");
             String stored;
             try (var query = db.createStatement(); var rows = query.executeQuery("select password_hash from \"user\"")) {
                 rows.next(); stored = rows.getString(1);
@@ -51,6 +51,29 @@ class EmployeeFlagMigrationTest {
             // Status and the nullable uniqueness slot cannot drift apart.
             assertThatThrownBy(() -> { try (var update = db.createStatement()) { update.executeUpdate("update employee_flag set open_conflict_key = null where status = 'OPEN'"); } })
                     .isInstanceOf(SQLException.class);
+        }
+    }
+
+    @Test void siteRateIsRequiredAndPositive() throws Exception {
+        String url = "jdbc:h2:mem:site_rate;MODE=PostgreSQL";
+        try (var db = DriverManager.getConnection(url, "sa", ""); var sql = db.createStatement()) {
+            var dataSource = new org.springframework.jdbc.datasource.SingleConnectionDataSource(db, true);
+            Flyway.configure().dataSource(dataSource).load().migrate();
+            sql.executeUpdate("""
+                    insert into "Tenant" (id, name, contact_name, contact_email, address_line_1, city, postcode,
+                        country, subscription_plan, subscription_status, created_at, updated_at)
+                    values (random_uuid(), 'Company', 'Pat', 'pat@example.com', 'Street', 'London', 'SW1A',
+                        'UK', 'starter', 'trial', current_timestamp, current_timestamp)
+                    """);
+            assertThat(sql.executeUpdate("""
+                    insert into site (id, tenant_id, name, address_line_1, city, postcode, status, hourly_rate, created_at, updated_at)
+                    select random_uuid(), id, 'Office', 'Street', 'London', 'SW1A', 'ACTIVE', 0.01,
+                        current_timestamp, current_timestamp from "Tenant"
+                    """)).isOne();
+            for (String rate : new String[]{"null", "0", "-0.01"}) {
+                assertThatThrownBy(() -> sql.executeUpdate("update site set hourly_rate = " + rate))
+                        .isInstanceOf(SQLIntegrityConstraintViolationException.class);
+            }
         }
     }
 

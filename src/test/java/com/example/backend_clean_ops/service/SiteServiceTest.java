@@ -79,7 +79,8 @@ class SiteServiceTest {
                 "Central Depot",
                 "12 High Street",
                 "London",
-                "SW1A 1AA"
+                "SW1A 1AA",
+                new BigDecimal("24.50")
         );
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
@@ -106,7 +107,8 @@ class SiteServiceTest {
                 () -> assertEquals("Central Depot", savedSiteEntity.getName()),
                 () -> assertEquals("12 High Street", savedSiteEntity.getAddressLine1()),
                 () -> assertEquals("London", savedSiteEntity.getCity()),
-                () -> assertEquals("SW1A 1AA", savedSiteEntity.getPostcode())
+                () -> assertEquals("SW1A 1AA", savedSiteEntity.getPostcode()),
+                () -> assertEquals(request.hourlyRate(), savedSiteEntity.getHourlyRate())
         );
 
         verifyNoMoreInteractions(siteRepository, tenantRepository);
@@ -121,7 +123,8 @@ class SiteServiceTest {
                 "Central Depot",
                 "12 High Street",
                 "London",
-                "SW1A 1AA"
+                "SW1A 1AA",
+                new BigDecimal("24.50")
         );
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.empty());
@@ -328,7 +331,7 @@ class SiteServiceTest {
         Site site = mock(Site.class);
         EditSiteRequest request = new EditSiteRequest(
                 requestTenantId, "Central Depot", "12 High Street", null, "London", "SW1A 1AA",
-                null, null, null, null
+                null, null, null, new BigDecimal("24.50")
         );
 
         when(siteRepository.findById(siteId)).thenReturn(Optional.of(site));
@@ -352,7 +355,7 @@ class SiteServiceTest {
         UUID siteId = UUID.randomUUID();
         EditSiteRequest request = new EditSiteRequest(
                 UUID.randomUUID(), "Central Depot", "12 High Street", null, "London", "SW1A 1AA",
-                null, null, null, null
+                null, null, null, new BigDecimal("24.50")
         );
         when(siteRepository.findById(siteId)).thenReturn(Optional.empty());
 

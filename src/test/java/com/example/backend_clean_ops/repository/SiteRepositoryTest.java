@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -127,7 +128,7 @@ class SiteRepositoryTest {
     }
 
     private Site persistSite(Tenant tenant, String name, SiteStatus status) {
-        Site site = Site.builder()
+        Site site = Site.builder().hourlyRate(BigDecimal.TEN)
                 .tenant(tenant).name(name).status(status)
                 .addressLine1("12 High Street").city("London").postcode("SW1A 1AA").build();
         entityManager.persist(site);

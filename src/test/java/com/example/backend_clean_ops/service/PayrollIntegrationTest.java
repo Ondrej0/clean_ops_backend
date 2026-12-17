@@ -249,7 +249,7 @@ class PayrollIntegrationTest {
                 .passwordHash("unused").role(role).build(); em.persist(u); return u;
     }
     private Site site(Tenant t) {
-        Site s = Site.builder().tenant(t).name("Office").addressLine1("High Street").city("London").postcode("SW1A 1AA").build();
+        Site s = Site.builder().hourlyRate(BigDecimal.TEN).tenant(t).name("Office").addressLine1("High Street").city("London").postcode("SW1A 1AA").build();
         em.persist(s); return s;
     }
     private Shift shift(User u, Site site, String date) {

@@ -23,7 +23,8 @@ Content-Type: application/json
   "name": "Test London HQ",
   "addressLine1": "1 Test Road",
   "city": "Testcity",
-  "postcode": "EC1A TES"
+  "postcode": "EC1A TES",
+  "hourlyRate": 24.50
 }
 
 ### Get Sites by Tenant ID

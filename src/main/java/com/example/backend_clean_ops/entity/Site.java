@@ -55,7 +55,7 @@ public class Site extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private SiteStatus status = SiteStatus.ACTIVE;
 
-    @Column(name = "hourly_rate", precision = 10, scale = 2)
+    @Column(name = "hourly_rate", nullable = false, precision = 10, scale = 2)
     private BigDecimal hourlyRate;
 
     @CreationTimestamp

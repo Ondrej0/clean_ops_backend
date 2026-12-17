@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,7 +64,7 @@ class ScheduleRepositoryTest {
     }
 
     private Site persistSite(Tenant tenant) {
-        Site site = Site.builder().tenant(tenant).name("Office")
+        Site site = Site.builder().hourlyRate(BigDecimal.TEN).tenant(tenant).name("Office")
                 .addressLine1("12 High Street").city("London").postcode("SW1A 1AA").build();
         entityManager.persist(site);
         return site;

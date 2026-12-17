@@ -46,6 +46,7 @@ public class SiteService {
         site.setAddressLine1(request.addressLine1());
         site.setCity(request.city());
         site.setPostcode(request.postcode());
+        site.setHourlyRate(request.hourlyRate());
 
         Site savedSite = siteRepository.save(site);
 

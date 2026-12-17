@@ -6,6 +6,7 @@ import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -93,7 +94,7 @@ class ShiftRepositoryTest {
     }
 
     private Site persistSite(Tenant tenant, String name, SiteStatus status) {
-        Site site = Site.builder()
+        Site site = Site.builder().hourlyRate(BigDecimal.TEN)
                 .tenant(tenant).name(name).status(status)
                 .addressLine1("12 High Street").city("London").postcode("SW1A 1AA").build();
         entityManager.persist(site);

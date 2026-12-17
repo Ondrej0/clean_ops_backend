@@ -13,6 +13,7 @@ import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
@@ -298,7 +299,7 @@ class EmployeeFlagIntegrationTest {
                     .andExpect(status().isForbidden());
         mvc.perform(post("/api/tenant").with(user(manager.getId().toString())).with(csrf()).contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/sites").with(user(cleaner.getId().toString())).with(csrf()).contentType("application/json").content("{}"))
+        mvc.perform(post("/api/sites").with(user(cleaner.getId().toString())).with(csrf()).contentType("application/json").content("{\"hourlyRate\":10}"))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/attendance/clockIn").with(user(manager.getId().toString())).with(csrf()).contentType("application/json")
                 .content("{\"siteId\":\""+site.getId()+"\",\"shiftId\":\""+UUID.randomUUID()+"\"}"))
@@ -360,10 +361,11 @@ class EmployeeFlagIntegrationTest {
 
     @Test void managerCreatesResourcesWithoutSupplyingATenant() throws Exception {
         mvc.perform(post("/api/sites").with(user(manager.getId().toString())).with(csrf()).contentType("application/json")
-                        .content("{\"name\":\"New Office\",\"addressLine1\":\"1 Road\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"}"))
+                        .content("{\"name\":\"New Office\",\"hourlyRate\":0.01,\"addressLine1\":\"1 Road\",\"city\":\"London\",\"postcode\":\"SW1A 1AA\"}"))
                 .andExpect(status().isCreated());
         Site created = em.createQuery("select s from Site s where s.name = 'New Office'", Site.class).getSingleResult();
         assertThat(created.getTenant().getId()).isEqualTo(tenant.getId());
+        assertThat(created.getHourlyRate()).isEqualByComparingTo("0.01");
         String schedule = "{\"siteId\":\"" + created.getId() + "\",\"name\":\"New Schedule\",\"scheduleRule\":[]}";
         mvc.perform(post("/api/schedules").with(user(outsider.getId().toString())).with(csrf()).contentType("application/json").content(schedule))
                 .andExpect(status().isNotFound());
@@ -481,7 +483,7 @@ class EmployeeFlagIntegrationTest {
                 .passwordHash(HASH).role(role).build(); em.persist(u); return u;
     }
     private Site site(Tenant t) {
-        Site s = Site.builder().tenant(t).name("Office").addressLine1("High Street").city("London").postcode("SW1A 1AA").build(); em.persist(s); return s;
+        Site s = Site.builder().hourlyRate(BigDecimal.TEN).tenant(t).name("Office").addressLine1("High Street").city("London").postcode("SW1A 1AA").build(); em.persist(s); return s;
     }
     private Shift shift(User u, String from, String to) {
         LocalDateTime start = LocalDateTime.parse(from), end = LocalDateTime.parse(to);
