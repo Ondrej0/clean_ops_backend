@@ -395,6 +395,75 @@ class EmployeeFlagIntegrationTest {
         assertThat(own.getStatus()).isEqualTo(ShiftStatus.COMPLETED);
     }
 
+    @Test void completedShiftNoteIsTheSameFlagInTheDashboardAndSiteHistory() throws Exception {
+        Shift own = shift(cleaner, "2026-11-09T09:00", "2026-11-09T12:00");
+        String path = "/api/shifts/" + own.getId() + "/notes";
+        postNote(cleaner, path, "Supplies").andExpect(status().isConflict());
+        own.setStatus(ShiftStatus.COMPLETED);
+        postNote(colleague, path, "Supplies").andExpect(status().isNotFound());
+        postNote(manager, path, "Supplies").andExpect(status().isForbidden());
+        postNote(cleaner, path, "  More cleaning product needed  ").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.firstShiftId").value(own.getId().toString()))
+                .andExpect(jsonPath("$.employeeId").value(cleaner.getId().toString()))
+                .andExpect(jsonPath("$.employeeName").value("Alex Smith"))
+                .andExpect(jsonPath("$.createdAt").isNotEmpty());
+        em.flush();
+        UUID id = flags.findAll().getFirst().getId();
+        String sitePath = "/api/sites/" + site.getId() + "/notes";
+        mvc.perform(get(sitePath).with(user(cleaner.getId().toString()))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/employee-flags?status=OPEN").with(user(manager.getId().toString())))
+                .andExpect(jsonPath("$[0].id").value(id.toString()))
+                .andExpect(jsonPath("$[0].type").value("SITE_NOTE"))
+                .andExpect(jsonPath("$[0].siteName").value("Office"))
+                .andExpect(jsonPath("$[0].message").value("More cleaning product needed"));
+        String resolve = "/api/employee-flags/" + id + "/resolve";
+        mvc.perform(post(resolve).with(user(cleaner.getId().toString())).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(resolve).with(user(outsider.getId().toString())).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(post(resolve).with(user(manager.getId().toString())).with(csrf())).andExpect(status().isOk());
+        em.flush();
+        em.clear();
+        mvc.perform(get(sitePath).with(user(manager.getId().toString())))
+                .andExpect(jsonPath("$[0].id").value(id.toString()))
+                .andExpect(jsonPath("$[0].status").value("RESOLVED"))
+                .andExpect(jsonPath("$[0].resolvedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].resolvedBy").value(manager.getId().toString()));
+        mvc.perform(get("/api/employee-flags?status=OPEN").with(user(manager.getId().toString())))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test void assignedCleanersAndManagersShareOnlyThisSitesNotes() throws Exception {
+        Schedule assigned = Schedule.builder().tenant(tenant).site(site).name("Morning").build();
+        em.persist(assigned);
+        em.persist(ScheduleAssignment.builder().tenant(tenant).schedule(assigned).user(cleaner).build());
+        String path = "/api/sites/" + site.getId() + "/notes";
+        for (User denied : List.of(outsider, colleague)) {
+            postNote(denied, path, "Supplies").andExpect(status().isNotFound());
+            mvc.perform(get(path).with(user(denied.getId().toString()))).andExpect(status().isNotFound());
+        }
+        mvc.perform(post(path).with(user(cleaner.getId().toString())).contentType("application/json")
+                .content("{\"message\":\"No token\"}")).andExpect(status().isForbidden());
+        postNote(cleaner, path, "   ").andExpect(status().isBadRequest());
+        postNote(manager, path, "x".repeat(2001)).andExpect(status().isBadRequest());
+        postNote(manager, path, "Restock").andExpect(status().isCreated());
+        UUID id = flags.findAll().getFirst().getId();
+        mvc.perform(post("/api/employee-flags/" + id + "/resolve").with(user(manager.getId().toString())).with(csrf()))
+                .andExpect(status().isOk());
+        postNote(cleaner, path, "More soap").andExpect(status().isCreated());
+        postNote(manager, "/api/sites/" + site(tenant).getId() + "/notes", "Different office").andExpect(status().isCreated());
+        mvc.perform(get(path).with(user(cleaner.getId().toString()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].message").value("More soap"))
+                .andExpect(jsonPath("$[0].status").value("OPEN"))
+                .andExpect(jsonPath("$[1].employeeId").value(manager.getId().toString()))
+                .andExpect(jsonPath("$[1].resolvedByName").value("Alex Smith"))
+                .andExpect(jsonPath("$[1].status").value("RESOLVED"));
+    }
+
+    private ResultActions postNote(User actor, String path, String message) throws Exception {
+        return mvc.perform(post(path).with(user(actor.getId().toString())).with(csrf())
+                .contentType("application/json").content("{\"message\":\"" + message + "\"}"));
+    }
+
     private ResultActions report(User actor) throws Exception {
         return mvc.perform(post("/api/employee-flags/schedule-overlaps").with(user(actor.getId().toString())).with(csrf())
                 .contentType("application/json").content(REPORT));

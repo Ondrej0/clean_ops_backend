@@ -123,6 +123,7 @@ public class EmployeeFlagService {
             flag.setStatus(EmployeeFlagStatus.RESOLVED);
             flag.setResolvedAt(clock.instant());
             flag.setResolvedBy(manager.getId());
+            flag.setResolvedByName(manager.getFirstName() + " " + manager.getLastName());
             flag.setOpenConflictKey(null);
         }
         return EmployeeFlagResponse.from(flag);

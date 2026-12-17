@@ -1,6 +1,7 @@
 package com.example.backend_clean_ops.service;
 
 import com.example.backend_clean_ops.entity.User;
+import com.example.backend_clean_ops.entity.Site;
 import com.example.backend_clean_ops.enums.UserRole;
 import com.example.backend_clean_ops.repository.*;
 import lombok.RequiredArgsConstructor;
@@ -38,12 +39,13 @@ public class ResourceAccess {
         current.require(UserRole.CLEANER);
         return employee(supplied);
     }
-    public void site(UUID id) {
+    public Site site(UUID id) {
         User actor = current.get();
         var site = sites.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (!site.getTenant().getId().equals(actor.getTenant().getId())) missing();
         if (actor.getRole() == UserRole.CLEANER && assignments.findByUserIdWithScheduleAndSite(actor.getId()).stream()
                 .noneMatch(a -> a.getSchedule().isActive() && a.getSchedule().getSite().getId().equals(id))) missing();
+        return site;
     }
     public void schedule(UUID id) {
         User actor = current.get();

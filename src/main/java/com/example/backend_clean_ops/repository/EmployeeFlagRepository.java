@@ -23,6 +23,9 @@ public interface EmployeeFlagRepository extends JpaRepository<EmployeeFlag, UUID
     List<EmployeeFlag> findFlags(@Param("tenantId") UUID tenantId, @Param("employeeId") UUID employeeId,
             @Param("status") EmployeeFlagStatus status);
 
+    List<EmployeeFlag> findByTenantIdAndSiteIdAndTypeOrderByStatusAscCreatedAtDescIdAsc(
+            UUID tenantId, UUID siteId, EmployeeFlagType type);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select f from EmployeeFlag f where f.id = :id and f.tenantId = :tenantId")
     Optional<EmployeeFlag> findForResolution(@Param("id") UUID id, @Param("tenantId") UUID tenantId);

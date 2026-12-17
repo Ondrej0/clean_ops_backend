@@ -21,6 +21,9 @@ public class EmployeeFlag extends BaseEntity {
     @Column(name = "conflict_key", nullable = false, length = 512) private String conflictKey;
     // NULL for resolved reports: a regular unique constraint permits multiple historical reports.
     @Column(name = "open_conflict_key", length = 512) private String openConflictKey;
+    @Column(name = "site_id") private UUID siteId;
+    @Column(name = "site_name") private String siteName;
+    @Column(name = "resolved_by_name", length = 201) private String resolvedByName;
     @Column(name = "first_shift_id") private UUID firstShiftId;
     @Column(name = "second_shift_id") private UUID secondShiftId;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
