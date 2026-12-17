@@ -32,7 +32,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.*;
 import java.util.UUID;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 @Service
 @RequiredArgsConstructor
@@ -340,10 +339,9 @@ public class ShiftService {
         BigDecimal pay = null;
         if (rate != null && shift.getStatus() == ShiftStatus.COMPLETED && shift.getActualStart() != null && shift.getActualEnd() != null) {
             long seconds = Duration.between(shift.getActualStart(), shift.getActualEnd()).getSeconds();
-            if (seconds > 0) pay = rate.multiply(BigDecimal.valueOf(seconds)).divide(BigDecimal.valueOf(3600), 2, RoundingMode.HALF_UP);
+            pay = ShiftCalculations.estimate(rate, seconds);
         }
-        String origin = shift.getSchedule() == null ? "ONE_OFF"
-                : shift.isManualOverride() ? "ONE_OFF_OVERRIDE" : "SCHEDULED_OCCURRENCE";
+        String origin = ShiftCalculations.origin(shift.getSchedule() != null, shift.isManualOverride());
         LocalDateTime localNow = LocalDateTime.ofInstant(now, ShiftTimingPolicy.ZONE);
         boolean managerEditable = shift.getStatus() == ShiftStatus.SCHEDULED && shift.getActualStart() == null
                 && shift.getActualEnd() == null && shift.getRemovedAt() == null;
