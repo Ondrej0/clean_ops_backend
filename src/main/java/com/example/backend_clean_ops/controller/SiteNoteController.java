@@ -2,6 +2,7 @@ package com.example.backend_clean_ops.controller;
 
 import com.example.backend_clean_ops.dto.responses.EmployeeFlagResponse;
 import com.example.backend_clean_ops.service.SiteNoteService;
+import com.example.backend_clean_ops.enums.EmployeeFlagType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -20,20 +21,24 @@ public class SiteNoteController {
 
     public record NoteRequest(@NotBlank @Size(max = 2000) String message) {}
 
-    @GetMapping("/sites/{siteId}/notes")
-    public List<EmployeeFlagResponse> list(@PathVariable UUID siteId) {
-        return notes.list(siteId);
+    private EmployeeFlagType type(String kind) {
+        return kind.equals("issues") ? EmployeeFlagType.SITE_ISSUE : EmployeeFlagType.SITE_NOTE;
     }
 
-    @PostMapping("/sites/{siteId}/notes")
-    @ResponseStatus(HttpStatus.CREATED)
-    public EmployeeFlagResponse create(@PathVariable UUID siteId, @Valid @RequestBody NoteRequest request) {
-        return notes.create(siteId, request.message());
+    @GetMapping("/sites/{siteId}/{kind:notes|issues}")
+    public List<EmployeeFlagResponse> list(@PathVariable String kind, @PathVariable UUID siteId) {
+        return notes.list(siteId, type(kind));
     }
 
-    @PostMapping("/shifts/{shiftId}/notes")
+    @PostMapping("/sites/{siteId}/{kind:notes|issues}")
     @ResponseStatus(HttpStatus.CREATED)
-    public EmployeeFlagResponse fromShift(@PathVariable UUID shiftId, @Valid @RequestBody NoteRequest request) {
-        return notes.fromShift(shiftId, request.message());
+    public EmployeeFlagResponse create(@PathVariable String kind, @PathVariable UUID siteId, @Valid @RequestBody NoteRequest request) {
+        return notes.create(siteId, request.message(), type(kind));
+    }
+
+    @PostMapping("/shifts/{shiftId}/{kind:notes|issues}")
+    @ResponseStatus(HttpStatus.CREATED)
+    public EmployeeFlagResponse fromShift(@PathVariable String kind, @PathVariable UUID shiftId, @Valid @RequestBody NoteRequest request) {
+        return notes.fromShift(shiftId, request.message(), type(kind));
     }
 }

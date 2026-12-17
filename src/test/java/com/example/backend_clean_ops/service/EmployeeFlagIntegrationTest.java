@@ -397,9 +397,11 @@ class EmployeeFlagIntegrationTest {
         assertThat(own.getStatus()).isEqualTo(ShiftStatus.COMPLETED);
     }
 
-    @Test void completedShiftNoteIsTheSameFlagInTheDashboardAndSiteHistory() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"notes,SITE_NOTE", "issues,SITE_ISSUE"})
+    void completedShiftReportIsTheSameFlagInTheDashboardAndSiteHistory(String kind, String type) throws Exception {
         Shift own = shift(cleaner, "2026-11-09T09:00", "2026-11-09T12:00");
-        String path = "/api/shifts/" + own.getId() + "/notes";
+        String path = "/api/shifts/" + own.getId() + "/" + kind;
         postNote(cleaner, path, "Supplies").andExpect(status().isConflict());
         own.setStatus(ShiftStatus.COMPLETED);
         postNote(colleague, path, "Supplies").andExpect(status().isNotFound());
@@ -411,11 +413,11 @@ class EmployeeFlagIntegrationTest {
                 .andExpect(jsonPath("$.createdAt").isNotEmpty());
         em.flush();
         UUID id = flags.findAll().getFirst().getId();
-        String sitePath = "/api/sites/" + site.getId() + "/notes";
+        String sitePath = "/api/sites/" + site.getId() + "/" + kind;
         mvc.perform(get(sitePath).with(user(cleaner.getId().toString()))).andExpect(status().isNotFound());
         mvc.perform(get("/api/employee-flags?status=OPEN").with(user(manager.getId().toString())))
                 .andExpect(jsonPath("$[0].id").value(id.toString()))
-                .andExpect(jsonPath("$[0].type").value("SITE_NOTE"))
+                .andExpect(jsonPath("$[0].type").value(type))
                 .andExpect(jsonPath("$[0].siteName").value("Office"))
                 .andExpect(jsonPath("$[0].message").value("More cleaning product needed"));
         String resolve = "/api/employee-flags/" + id + "/resolve";
@@ -459,6 +461,24 @@ class EmployeeFlagIntegrationTest {
                 .andExpect(jsonPath("$[1].employeeId").value(manager.getId().toString()))
                 .andExpect(jsonPath("$[1].resolvedByName").value("Alex Smith"))
                 .andExpect(jsonPath("$[1].status").value("RESOLVED"));
+    }
+
+    @Test void assignedCleanersShareIssuesSeparatelyFromNotes() throws Exception {
+        Schedule assigned = Schedule.builder().tenant(tenant).site(site).name("Morning").build();
+        em.persist(assigned);
+        String path = "/api/sites/" + site.getId();
+        postNote(cleaner, path + "/issues", "Leak").andExpect(status().isNotFound());
+        for (User person : List.of(cleaner, colleague)) {
+            em.persist(ScheduleAssignment.builder().tenant(tenant).schedule(assigned).user(person).build());
+        }
+        postNote(cleaner, path + "/issues", "Leak").andExpect(status().isCreated());
+        postNote(cleaner, path + "/notes", "Restocked").andExpect(status().isCreated());
+        mvc.perform(get(path + "/issues").with(user(colleague.getId().toString())))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].message").value("Leak"));
+        mvc.perform(get(path + "/notes").with(user(colleague.getId().toString())))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].message").value("Restocked"));
     }
 
     private ResultActions postNote(User actor, String path, String message) throws Exception {

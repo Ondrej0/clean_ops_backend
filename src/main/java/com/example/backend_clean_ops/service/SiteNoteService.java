@@ -26,19 +26,19 @@ public class SiteNoteService {
     private final Clock clock;
 
     @Transactional(readOnly = true)
-    public List<EmployeeFlagResponse> list(UUID siteId) {
+    public List<EmployeeFlagResponse> list(UUID siteId, EmployeeFlagType type) {
         Site site = access.site(siteId);
         return flags.findByTenantIdAndSiteIdAndTypeOrderByStatusAscCreatedAtDescIdAsc(
-                site.getTenant().getId(), siteId, EmployeeFlagType.SITE_NOTE)
+                site.getTenant().getId(), siteId, type)
                 .stream().map(EmployeeFlagResponse::from).toList();
     }
 
-    public EmployeeFlagResponse create(UUID siteId, String message) {
-        return save(current.get(), access.site(siteId), null, message);
+    public EmployeeFlagResponse create(UUID siteId, String message, EmployeeFlagType type) {
+        return save(current.get(), access.site(siteId), null, message, type);
     }
 
     // Cover and one-off shifts allow posting without granting access to the site's history.
-    public EmployeeFlagResponse fromShift(UUID shiftId, String message) {
+    public EmployeeFlagResponse fromShift(UUID shiftId, String message, EmployeeFlagType type) {
         User author = current.require(UserRole.CLEANER);
         UUID tenantId = author.getTenant().getId();
         Shift shift = shifts.findForAttendance(shiftId)
@@ -46,26 +46,26 @@ public class SiteNoteService {
                         && tenantId.equals(s.getSite().getTenant().getId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (shift.getStatus() != ShiftStatus.COMPLETED) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only completed shifts can have notes.");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only completed shifts can have notes or issues.");
         }
-        return save(author, shift.getSite(), shiftId, message);
+        return save(author, shift.getSite(), shiftId, message, type);
     }
 
-    private EmployeeFlagResponse save(User author, Site site, UUID shiftId, String message) {
-        EmployeeFlag note = new EmployeeFlag();
-        note.setTenantId(author.getTenant().getId());
-        note.setEmployeeId(author.getId());
-        note.setEmployeeName(author.getFirstName() + " " + author.getLastName());
-        note.setType(EmployeeFlagType.SITE_NOTE);
-        note.setSiteId(site.getId());
-        note.setSiteName(site.getName());
-        note.setFirstShiftId(shiftId);
-        note.setMessage(message.strip());
-        note.setStatus(EmployeeFlagStatus.OPEN);
-        note.setCreatedAt(clock.instant());
-        // Each submission is independent, including multiple notes on the same shift.
-        note.setConflictKey(UUID.randomUUID().toString());
-        note.setOpenConflictKey(note.getConflictKey());
-        return EmployeeFlagResponse.from(flags.save(note));
+    private EmployeeFlagResponse save(User author, Site site, UUID shiftId, String message, EmployeeFlagType type) {
+        EmployeeFlag flag = new EmployeeFlag();
+        flag.setTenantId(author.getTenant().getId());
+        flag.setEmployeeId(author.getId());
+        flag.setEmployeeName(author.getFirstName() + " " + author.getLastName());
+        flag.setType(type);
+        flag.setSiteId(site.getId());
+        flag.setSiteName(site.getName());
+        flag.setFirstShiftId(shiftId);
+        flag.setMessage(message.strip());
+        flag.setStatus(EmployeeFlagStatus.OPEN);
+        flag.setCreatedAt(clock.instant());
+        // Each submission is independent, including multiple reports on the same shift.
+        flag.setConflictKey(UUID.randomUUID().toString());
+        flag.setOpenConflictKey(flag.getConflictKey());
+        return EmployeeFlagResponse.from(flags.save(flag));
     }
 }
