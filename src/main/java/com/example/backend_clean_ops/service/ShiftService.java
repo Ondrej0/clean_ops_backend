@@ -31,6 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.*;
 import java.util.UUID;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 @Service
 @RequiredArgsConstructor
@@ -56,7 +58,8 @@ public class ShiftService {
         if (!userRepository.existsByIdAndTenantId(userId, tenantId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found in tenant.");
         }
-        return response(tenantId, fromDate, toDate, (from, until) -> shiftRepository.findInWindow(tenantId, userId, from, until));
+        var earliest = shiftRepository.earliestShiftDate(tenantId, userId);
+        return response(tenantId, fromDate, toDate, (from, until) -> shiftRepository.findInWindow(tenantId, userId, from, until), earliest);
     }
 
     @Transactional(readOnly = true)
@@ -67,7 +70,7 @@ public class ShiftService {
     @Transactional(readOnly = true)
     public GetShiftsResponse getShiftsBySite(UUID tenantId, UUID siteId, LocalDate fromDate, LocalDate toDate) {
         validateRange(fromDate, toDate);
-        return response(tenantId, fromDate, toDate, (from, until) -> shiftRepository.findBySiteInWindow(tenantId, siteId, from, until));
+        return response(tenantId, fromDate, toDate, (from, until) -> shiftRepository.findBySiteInWindow(tenantId, siteId, from, until), null);
     }
 
     @Transactional
@@ -144,6 +147,7 @@ public class ShiftService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A manager cannot clock in before the scheduled start.");
         }
         shift.setActualStart(now);
+        if (shift.getHourlyRateSnapshot() == null) shift.setHourlyRateSnapshot(shift.getSite().getHourlyRate());
         shift.setStatus(ShiftStatus.IN_PROGRESS);
         appendManagerNote(shift, "Manager clock-in by " + managerId + ": " + request.reason().trim());
         return details(shiftRepository.save(shift), clock.instant());
@@ -303,7 +307,7 @@ public class ShiftService {
         }
     }
 
-    private GetShiftsResponse response(UUID tenantId, LocalDate fromDate, LocalDate toDate, ShiftWindowQuery query) {
+    private GetShiftsResponse response(UUID tenantId, LocalDate fromDate, LocalDate toDate, ShiftWindowQuery query, LocalDate earliest) {
         Instant now = clock.instant();
         LocalDate today = now.atZone(ShiftTimingPolicy.ZONE).toLocalDate();
         LocalDate from = fromDate == null ? today.minusDays(3) : fromDate;
@@ -317,7 +321,7 @@ public class ShiftService {
                 source.stream().map(Shift::getId).toList()).stream()
                 .collect(java.util.stream.Collectors.toMap(offer -> offer.getShift().getId(), offer -> offer));
         var shifts = source.stream().map(shift -> details(shift, now, exceptionByShift.get(shift.getId()), offers.get(shift.getId()))).toList();
-        return new GetShiftsResponse(ShiftTimingPolicy.ZONE.getId(), from, to, shifts);
+        return new GetShiftsResponse(ShiftTimingPolicy.ZONE.getId(), from, to, shifts, earliest);
     }
 
     @FunctionalInterface
@@ -332,6 +336,12 @@ public class ShiftService {
     }
 
     private ShiftDetails details(Shift shift, Instant now, EmployeeFlag attendanceException, ShiftOffer offer) {
+        BigDecimal rate = shift.getHourlyRateSnapshot() != null ? shift.getHourlyRateSnapshot() : shift.getSite().getHourlyRate();
+        BigDecimal pay = null;
+        if (rate != null && shift.getStatus() == ShiftStatus.COMPLETED && shift.getActualStart() != null && shift.getActualEnd() != null) {
+            long seconds = Duration.between(shift.getActualStart(), shift.getActualEnd()).getSeconds();
+            if (seconds > 0) pay = rate.multiply(BigDecimal.valueOf(seconds)).divide(BigDecimal.valueOf(3600), 2, RoundingMode.HALF_UP);
+        }
         String origin = shift.getSchedule() == null ? "ONE_OFF"
                 : shift.isManualOverride() ? "ONE_OFF_OVERRIDE" : "SCHEDULED_OCCURRENCE";
         LocalDateTime localNow = LocalDateTime.ofInstant(now, ShiftTimingPolicy.ZONE);
@@ -346,7 +356,8 @@ public class ShiftService {
                 timing.canClockIn(shift, now), timing.canClockOut(shift, now), timing.requiresManagerCorrection(shift, now),
                 origin, managerEditable, attendanceException == null ? null
                         : new GetShiftsResponse.AttendanceException(attendanceException.getStatus().name(), attendanceException.getMessage()),
-                offer == null ? null : new GetShiftsResponse.ShiftOfferState(timing.timestamp(offer.getOfferedAt()), employee(offer.getOfferedBy())));
+                offer == null ? null : new GetShiftsResponse.ShiftOfferState(timing.timestamp(offer.getOfferedAt()), employee(offer.getOfferedBy())),
+                rate, pay, shift.getHourlyRateSnapshot() == null);
     }
 
     private EmployeeDetails employee(User user) {

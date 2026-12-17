@@ -67,6 +67,7 @@ public class AttendanceService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Shift cannot be clocked in at this time or in its current state.");
         }
         shift.setActualStart(LocalDateTime.ofInstant(now, ShiftTimingPolicy.ZONE));
+        if (shift.getHourlyRateSnapshot() == null) shift.setHourlyRateSnapshot(shift.getSite().getHourlyRate());
         shift.setStatus(ShiftStatus.IN_PROGRESS);
 
         shiftRepository.save(shift);

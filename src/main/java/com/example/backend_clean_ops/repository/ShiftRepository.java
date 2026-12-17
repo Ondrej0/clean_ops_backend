@@ -15,6 +15,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ShiftRepository extends JpaRepository<Shift, UUID> {
+    @Query("select min(s.shiftDate) from Shift s where s.tenant.id = :tenantId and s.user.id = :userId and s.removedAt is null")
+    LocalDate earliestShiftDate(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId);
     @Query("""
             select s from Shift s join fetch s.site join fetch s.user left join fetch s.schedule
             where s.tenant.id = :tenantId and s.user.id = :userId and s.removedAt is null

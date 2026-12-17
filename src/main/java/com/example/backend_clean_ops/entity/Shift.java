@@ -71,6 +71,9 @@ public class Shift extends BaseEntity {
     @Column(name = "actual_end")
     private LocalDateTime actualEnd;
 
+    @Column(name = "hourly_rate_snapshot", precision = 10, scale = 2)
+    private BigDecimal hourlyRateSnapshot;
+
     @Column(name = "clock_in_latitude", precision = 10, scale = 7)
     private BigDecimal clockInLatitude;
 

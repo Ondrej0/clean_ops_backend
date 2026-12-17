@@ -71,6 +71,7 @@ class AttendanceServiceTest {
     @DisplayName("Should set actual start and mark shift in progress when clocking in")
     void clockIn_whenRequestMatchesShift_shouldUpdateAndSaveShift() {
         TestData data = matchingTestData();
+        when(data.shiftSite().getHourlyRate()).thenReturn(new java.math.BigDecimal("18.50"));
 
         AttendanceResponse response = attendanceService.clockIn(data.request());
 
@@ -78,6 +79,7 @@ class AttendanceServiceTest {
                 () -> assertEquals(data.clockedAt(), data.shift().getActualStart()),
                 () -> assertNull(data.shift().getActualEnd()),
                 () -> assertEquals(ShiftStatus.IN_PROGRESS, data.shift().getStatus()),
+                () -> assertEquals(new java.math.BigDecimal("18.50"), data.shift().getHourlyRateSnapshot()),
                 () -> assertEquals(ShiftStatus.IN_PROGRESS, response.shiftStatus())
         );
         verifyLookupsAndSave(data);

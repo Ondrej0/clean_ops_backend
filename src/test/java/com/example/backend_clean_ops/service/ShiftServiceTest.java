@@ -25,6 +25,26 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ShiftServiceTest {
+    @Test
+    void estimatedPayUsesShiftSnapshotAndEarliestDate() {
+        when(users.existsByIdAndTenantId(userId, tenantId)).thenReturn(true);
+        var from = LocalDate.parse("2026-11-01");
+        var to = LocalDate.parse("2026-11-30");
+        var site = site();
+        site.setHourlyRate(new java.math.BigDecimal("30.00"));
+        var shift = Shift.builder().site(site).user(employee()).shiftDate(from.plusDays(2))
+                .scheduledStart(from.plusDays(2).atTime(9, 0)).scheduledEnd(from.plusDays(2).atTime(12, 0))
+                .actualStart(from.plusDays(2).atTime(9, 0)).actualEnd(from.plusDays(2).atTime(10, 30))
+                .hourlyRateSnapshot(new java.math.BigDecimal("20.00")).status(ShiftStatus.COMPLETED).build();
+        org.springframework.test.util.ReflectionTestUtils.setField(shift, "id", UUID.randomUUID());
+        when(shifts.earliestShiftDate(tenantId, userId)).thenReturn(from.minusMonths(3));
+        when(shifts.findInWindow(tenantId, userId, from.atStartOfDay(), to.plusDays(1).atStartOfDay())).thenReturn(List.of(shift));
+        var result = service.getShifts(tenantId, userId, from, to);
+        assertEquals(from.minusMonths(3), result.earliestShiftDate());
+        assertEquals(new java.math.BigDecimal("20.00"), result.shifts().getFirst().hourlyRate());
+        assertEquals(new java.math.BigDecimal("30.00"), result.shifts().getFirst().estimatedPay());
+        assertFalse(result.shifts().getFirst().provisionalRate());
+    }
     private final ShiftRepository shifts = mock(ShiftRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final TenantRepository tenants = mock(TenantRepository.class);
