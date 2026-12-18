@@ -14,7 +14,6 @@ import com.example.backend_clean_ops.dto.responses.getSchedulesBySite.GetSchedul
 import com.example.backend_clean_ops.entity.Schedule;
 import com.example.backend_clean_ops.entity.ScheduleAssignment;
 import com.example.backend_clean_ops.entity.ScheduleRule;
-import com.example.backend_clean_ops.entity.Shift;
 import com.example.backend_clean_ops.entity.Site;
 import com.example.backend_clean_ops.entity.Tenant;
 import com.example.backend_clean_ops.entity.User;
@@ -27,11 +26,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import lombok.extern.slf4j.Slf4j;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.TemporalAdjusters;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 // Coordinates schedule creation, rule persistence, and shift generation.
@@ -47,6 +43,7 @@ public class ScheduleService {
     private final TenantRepository tenantRepository;
     private final SiteRepository siteRepository;
     private final ShiftRepository shiftRepository;
+    private final ShiftGenerationService generation;
 
     public GetScheduleByIdResponse getSchedule(UUID scheduleId) {
         Schedule schedule = scheduleRepository.findByIdAndActiveTrue(scheduleId)
@@ -165,12 +162,13 @@ public class ScheduleService {
     }
     @Transactional
     public void editSchedule(EditScheduleRequest request) {
-        Schedule schedule = scheduleRepository.findById(request.scheduleId())
+        Schedule schedule = scheduleRepository.findForUpdate(request.scheduleId())
                 .orElseThrow(() -> new RuntimeException("Schedule not found"));
 
         schedule.setName(request.name());
 
-        deleteFutureScheduledShifts(schedule);
+        LocalDateTime now = generation.now();
+        deleteFutureScheduledShifts(schedule, now);
         deleteScheduleRulesForSchedule(schedule);
 
         createAndAssignScheduleRuleToSchedule(
@@ -183,21 +181,15 @@ public class ScheduleService {
                 scheduleAssignmentRepository.findByScheduleId(schedule.getId());
 
         for (ScheduleAssignment assignment : assignments) {
-            createShiftsForSchedule(
-                    schedule,
-                    assignment.getUser(),
-                    schedule.getTenant()
-            );
+            generation.generate(schedule, assignment.getUser(), now);
         }
     }
 
-    //TODO delete shifts on EDIT
-
-    private void deleteFutureScheduledShifts(Schedule schedule) {
+    private void deleteFutureScheduledShifts(Schedule schedule, LocalDateTime now) {
         long deletedShifts =
                 shiftRepository.deleteGeneratedBySchedule(
                         schedule.getId(),
-                        LocalDate.now(),
+                        now,
                         ShiftStatus.SCHEDULED
                 );
 
@@ -213,7 +205,7 @@ public class ScheduleService {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new RuntimeException("Tenant not found"));
 
-        Schedule schedule = scheduleRepository.findById(scheduleId)
+        Schedule schedule = scheduleRepository.findForUpdate(scheduleId)
                 .orElseThrow(() -> new RuntimeException("Schedule not found"));
 
         User cleaner = userRepository.findById(cleanerId)
@@ -242,70 +234,6 @@ public class ScheduleService {
         scheduleAssignment.setUser(cleaner);
 
         scheduleAssignmentRepository.save(scheduleAssignment);
-        createShiftsForSchedule(schedule, cleaner, tenant);
-    }
-
-    private void createShiftsForSchedule(
-            Schedule schedule,
-            User cleaner,
-            Tenant tenant
-    ) {
-        Optional<List<ScheduleRule>> scheduleRules =
-                scheduleRuleRepository.findByScheduleId(schedule.getId());
-
-        LocalDate today = LocalDate.now();
-
-        if (scheduleRules.isEmpty()) {
-            return;
-        }
-
-        for (ScheduleRule scheduleRule : scheduleRules.get()) {
-            java.time.DayOfWeek javaDay =
-                    java.time.DayOfWeek.valueOf(scheduleRule.getDayOfWeek().name());
-
-            LocalDate firstShiftDate = today.with(
-                    TemporalAdjusters.nextOrSame(javaDay)
-            );
-
-            // Pre-generate the next five weekly occurrences for each rule.
-            for (int i = 0; i < 5; i++) {
-                LocalDate shiftDate = firstShiftDate.plusWeeks(i);
-
-                LocalDateTime scheduledStart = LocalDateTime.of(
-                        shiftDate,
-                        scheduleRule.getStartTime()
-                );
-
-                LocalDateTime scheduledEnd = LocalDateTime.of(
-                        shiftDate,
-                        scheduleRule.getEndTime()
-                );
-
-                // Supports overnight shifts, e.g. 22:00-02:00.
-                if (!scheduledEnd.isAfter(scheduledStart)) {
-                    scheduledEnd = scheduledEnd.plusDays(1);
-                }
-
-                if (shiftRepository.existsByScheduleIdAndSourceUserIdAndSourceScheduledStartAndSourceScheduledEndAndManualOverrideTrue(
-                        schedule.getId(), cleaner.getId(), scheduledStart, scheduledEnd)) {
-                    continue;
-                }
-
-                Shift shift = new Shift();
-                shift.setTenant(tenant);
-                shift.setSite(schedule.getSite());
-                shift.setSchedule(schedule);
-                shift.setUser(cleaner);
-                shift.setShiftDate(shiftDate);
-                shift.setScheduledStart(scheduledStart);
-                shift.setScheduledEnd(scheduledEnd);
-                shift.setSourceUserId(cleaner.getId());
-                shift.setSourceScheduledStart(scheduledStart);
-                shift.setSourceScheduledEnd(scheduledEnd);
-                shift.setStatus(ShiftStatus.SCHEDULED);
-
-                shiftRepository.save(shift);
-            }
-        }
+        generation.generate(schedule, cleaner, generation.now());
     }
 }

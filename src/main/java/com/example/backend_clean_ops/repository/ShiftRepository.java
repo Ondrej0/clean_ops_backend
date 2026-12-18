@@ -44,12 +44,23 @@ public interface ShiftRepository extends JpaRepository<Shift, UUID> {
     Optional<Shift> findForManagerUpdate(@Param("id") UUID id);
 
     @org.springframework.data.jpa.repository.Modifying
-    @Query("delete from Shift s where s.schedule.id = :scheduleId and s.shiftDate >= :shiftDate and s.status = :status and s.manualOverride = false")
-    long deleteGeneratedBySchedule(@Param("scheduleId") UUID scheduleId, @Param("shiftDate") LocalDate shiftDate,
+    @Query("delete from Shift s where s.schedule.id = :scheduleId and s.scheduledStart >= :from and s.status = :status and s.manualOverride = false")
+    long deleteGeneratedBySchedule(@Param("scheduleId") UUID scheduleId, @Param("from") LocalDateTime from,
                                    @Param("status") ShiftStatus status);
 
-    boolean existsByScheduleIdAndSourceUserIdAndSourceScheduledStartAndSourceScheduledEndAndManualOverrideTrue(
-            UUID scheduleId, UUID sourceUserId, LocalDateTime sourceScheduledStart, LocalDateTime sourceScheduledEnd);
+    // Include removed and cancelled shifts, even when their current times or cleaner changed.
+    @Query("""
+            select s.sourceScheduledStart as startTime, s.sourceScheduledEnd as endTime
+            from Shift s where s.schedule.id = :scheduleId and s.sourceUserId = :userId
+              and s.sourceScheduledStart between :from and :until
+            """)
+    List<Origin> findOrigins(@Param("scheduleId") UUID scheduleId, @Param("userId") UUID userId,
+                             @Param("from") LocalDateTime from, @Param("until") LocalDateTime until);
+
+    interface Origin {
+        LocalDateTime getStartTime();
+        LocalDateTime getEndTime();
+    }
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

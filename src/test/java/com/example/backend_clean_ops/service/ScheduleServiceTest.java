@@ -38,6 +38,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ScheduleServiceTest {
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 1, 5, 8, 0);
 
     @Mock
     private ScheduleRepository scheduleRepository;
@@ -71,7 +72,9 @@ class ScheduleServiceTest {
                 userRepository,
                 tenantRepository,
                 siteRepository,
-                shiftRepository
+                shiftRepository,
+                new ShiftGenerationService(scheduleRepository, scheduleAssignmentRepository, scheduleRuleRepository,
+                        shiftRepository, java.time.Clock.fixed(NOW.toInstant(java.time.ZoneOffset.UTC), java.time.ZoneOffset.UTC))
         );
     }
 
@@ -397,13 +400,17 @@ class ScheduleServiceTest {
                 ))
         );
 
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(schedule.getId()).thenReturn(scheduleId);
         when(schedule.getTenant()).thenReturn(tenant);
         when(schedule.getSite()).thenReturn(site);
         when(scheduleAssignmentRepository.findByScheduleId(scheduleId)).thenReturn(List.of(assignment));
         when(assignment.getUser()).thenReturn(cleaner);
-        when(scheduleRuleRepository.findByScheduleId(scheduleId)).thenReturn(Optional.of(List.of(newRule)));
+        when(schedule.isActive()).thenReturn(true);
+        when(cleaner.isActive()).thenReturn(true);
+        when(cleaner.getRole()).thenReturn(UserRole.CLEANER);
+        when(site.getStatus()).thenReturn(SiteStatus.ACTIVE);
+        when(scheduleRuleRepository.findAllByScheduleIdAndActiveTrue(scheduleId)).thenReturn(List.of(newRule));
         when(newRule.getDayOfWeek()).thenReturn(DayOfWeek.MONDAY);
         when(newRule.getStartTime()).thenReturn(LocalTime.of(9, 0));
         when(newRule.getEndTime()).thenReturn(LocalTime.of(17, 0));
@@ -414,18 +421,18 @@ class ScheduleServiceTest {
         ArgumentCaptor<ScheduleRule> ruleCaptor = ArgumentCaptor.forClass(ScheduleRule.class);
         ArgumentCaptor<Shift> shiftCaptor = ArgumentCaptor.forClass(Shift.class);
 
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(schedule).setName("Updated Weekday Shift");
         verify(shiftRepository).deleteGeneratedBySchedule(
                 eq(scheduleId),
-                eq(LocalDate.now()),
+                eq(NOW),
                 eq(ShiftStatus.SCHEDULED)
         );
         verify(scheduleRuleRepository).deleteByScheduleId(scheduleId);
         verify(scheduleRuleRepository).save(ruleCaptor.capture());
-        verify(scheduleRuleRepository).findByScheduleId(scheduleId);
+        verify(scheduleRuleRepository).findAllByScheduleIdAndActiveTrue(scheduleId);
         verify(scheduleAssignmentRepository).findByScheduleId(scheduleId);
-        verify(shiftRepository, times(5)).existsByScheduleIdAndSourceUserIdAndSourceScheduledStartAndSourceScheduledEndAndManualOverrideTrue(
+        verify(shiftRepository).findOrigins(
                 eq(scheduleId), nullable(UUID.class), any(LocalDateTime.class), any(LocalDateTime.class));
         verify(shiftRepository, times(5)).save(shiftCaptor.capture());
 
@@ -441,7 +448,7 @@ class ScheduleServiceTest {
         List<Shift> savedShifts = shiftCaptor.getAllValues();
         assertEquals(5, savedShifts.size());
 
-        LocalDate expectedStartDate = LocalDate.now().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY));
+        LocalDate expectedStartDate = NOW.toLocalDate().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY));
         for (int i = 0; i < savedShifts.size(); i++) {
             Shift shift = savedShifts.get(i);
             LocalDate expectedDate = expectedStartDate.plusWeeks(i);
@@ -486,7 +493,7 @@ class ScheduleServiceTest {
         ScheduleRule overnightRule = mock(ScheduleRule.class);
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(userRepository.findById(cleanerId)).thenReturn(Optional.of(cleaner));
         when(cleaner.getRole()).thenReturn(UserRole.CLEANER);
         when(cleaner.getId()).thenReturn(cleanerId);
@@ -498,7 +505,10 @@ class ScheduleServiceTest {
         when(cleanerTenant.getId()).thenReturn(tenantId);
         when(scheduleAssignmentRepository.existsByScheduleIdAndUserId(scheduleId, cleanerId)).thenReturn(false);
         when(scheduleAssignmentRepository.save(any(ScheduleAssignment.class))).thenReturn(savedAssignment);
-        when(scheduleRuleRepository.findByScheduleId(scheduleId)).thenReturn(Optional.of(List.of(weekdayRule, overnightRule)));
+        when(schedule.isActive()).thenReturn(true);
+        when(cleaner.isActive()).thenReturn(true);
+        when(site.getStatus()).thenReturn(SiteStatus.ACTIVE);
+        when(scheduleRuleRepository.findAllByScheduleIdAndActiveTrue(scheduleId)).thenReturn(List.of(weekdayRule, overnightRule));
         when(weekdayRule.getDayOfWeek()).thenReturn(DayOfWeek.MONDAY);
         when(weekdayRule.getStartTime()).thenReturn(LocalTime.of(9, 0));
         when(weekdayRule.getEndTime()).thenReturn(LocalTime.of(17, 0));
@@ -513,12 +523,12 @@ class ScheduleServiceTest {
         ArgumentCaptor<Shift> shiftCaptor = ArgumentCaptor.forClass(Shift.class);
 
         verify(tenantRepository).findById(tenantId);
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(userRepository).findById(cleanerId);
         verify(scheduleAssignmentRepository).existsByScheduleIdAndUserId(scheduleId, cleanerId);
         verify(scheduleAssignmentRepository).save(assignmentCaptor.capture());
-        verify(scheduleRuleRepository).findByScheduleId(scheduleId);
-        verify(shiftRepository, times(10)).existsByScheduleIdAndSourceUserIdAndSourceScheduledStartAndSourceScheduledEndAndManualOverrideTrue(
+        verify(scheduleRuleRepository).findAllByScheduleIdAndActiveTrue(scheduleId);
+        verify(shiftRepository).findOrigins(
                 eq(scheduleId), eq(cleanerId), any(LocalDateTime.class), any(LocalDateTime.class));
         verify(shiftRepository, times(10)).save(shiftCaptor.capture());
 
@@ -532,7 +542,7 @@ class ScheduleServiceTest {
         List<Shift> savedShifts = shiftCaptor.getAllValues();
         assertEquals(10, savedShifts.size());
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = NOW.toLocalDate();
         LocalDate mondayStart = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY));
         LocalDate wednesdayStart = today.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.WEDNESDAY));
 
@@ -596,7 +606,7 @@ class ScheduleServiceTest {
         ScheduleAssignment savedAssignment = mock(ScheduleAssignment.class);
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(userRepository.findById(cleanerId)).thenReturn(Optional.of(cleaner));
         when(cleaner.getRole()).thenReturn(UserRole.CLEANER);
         when(schedule.getId()).thenReturn(scheduleId);
@@ -606,16 +616,21 @@ class ScheduleServiceTest {
         when(cleanerTenant.getId()).thenReturn(tenantId);
         when(scheduleAssignmentRepository.existsByScheduleIdAndUserId(scheduleId, cleanerId)).thenReturn(false);
         when(scheduleAssignmentRepository.save(any(ScheduleAssignment.class))).thenReturn(savedAssignment);
-        when(scheduleRuleRepository.findByScheduleId(scheduleId)).thenReturn(Optional.empty());
+        when(schedule.isActive()).thenReturn(true);
+        when(cleaner.isActive()).thenReturn(true);
+        Site site = mock(Site.class);
+        when(schedule.getSite()).thenReturn(site);
+        when(site.getStatus()).thenReturn(SiteStatus.ACTIVE);
+        when(scheduleRuleRepository.findAllByScheduleIdAndActiveTrue(scheduleId)).thenReturn(List.of());
 
         scheduleService.assignCleanerToSchedule(tenantId, scheduleId, cleanerId);
 
         verify(tenantRepository).findById(tenantId);
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(userRepository).findById(cleanerId);
         verify(scheduleAssignmentRepository).existsByScheduleIdAndUserId(scheduleId, cleanerId);
         verify(scheduleAssignmentRepository).save(any(ScheduleAssignment.class));
-        verify(scheduleRuleRepository).findByScheduleId(scheduleId);
+        verify(scheduleRuleRepository).findAllByScheduleIdAndActiveTrue(scheduleId);
         verifyNoInteractions(shiftRepository);
         verifyNoMoreInteractions(
                 tenantRepository,
@@ -639,7 +654,7 @@ class ScheduleServiceTest {
         User user = mock(User.class);
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(userRepository.findById(cleanerId)).thenReturn(Optional.of(user));
         when(user.getRole()).thenReturn(UserRole.MANAGER);
 
@@ -651,7 +666,7 @@ class ScheduleServiceTest {
         assertEquals("User is not a cleaner", exception.getMessage());
 
         verify(tenantRepository).findById(tenantId);
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(userRepository).findById(cleanerId);
         verify(user).getRole();
         verifyNoInteractions(scheduleAssignmentRepository);
@@ -670,7 +685,7 @@ class ScheduleServiceTest {
         Schedule schedule = mock(Schedule.class);
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(requestTenant));
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(userRepository.findById(cleanerId)).thenReturn(Optional.of(cleaner));
         when(cleaner.getRole()).thenReturn(UserRole.CLEANER);
         when(schedule.getTenant()).thenReturn(scheduleTenant);
@@ -684,7 +699,7 @@ class ScheduleServiceTest {
         assertEquals("Schedule does not belong to tenant", exception.getMessage());
 
         verify(tenantRepository).findById(tenantId);
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(userRepository).findById(cleanerId);
         verify(cleaner).getRole();
         verify(schedule).getTenant();
@@ -704,7 +719,7 @@ class ScheduleServiceTest {
         Schedule schedule = mock(Schedule.class);
 
         when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(tenant));
-        when(scheduleRepository.findById(scheduleId)).thenReturn(Optional.of(schedule));
+        when(scheduleRepository.findForUpdate(scheduleId)).thenReturn(Optional.of(schedule));
         when(userRepository.findById(cleanerId)).thenReturn(Optional.of(cleaner));
         when(cleaner.getRole()).thenReturn(UserRole.CLEANER);
         when(schedule.getTenant()).thenReturn(tenant);
@@ -720,7 +735,7 @@ class ScheduleServiceTest {
         assertEquals("Cleaner is already assigned to this schedule", exception.getMessage());
 
         verify(tenantRepository).findById(tenantId);
-        verify(scheduleRepository).findById(scheduleId);
+        verify(scheduleRepository).findForUpdate(scheduleId);
         verify(userRepository).findById(cleanerId);
         verify(scheduleAssignmentRepository).existsByScheduleIdAndUserId(scheduleId, cleanerId);
         verifyNoMoreInteractions(tenantRepository, scheduleRepository, userRepository, scheduleAssignmentRepository);
